@@ -1,0 +1,69 @@
+# Environment variables & secrets
+.env
+.env.*
+!.env.example
+*.env
+Vanilla_Method/AgentCoder/.env
+Vanilla_Method\AgentCoder\.env
+
+# Python byte code and caches
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+
+# Virtual environments
+.venv/
+.venv-bfcl/
+venv/
+env/
+ENV/
+
+# Testing & coverage
+.pytest_cache/
+.hypothesis/
+.coverage
+htmlcov/
+.mypy_cache/
+**/pytest-report.xml
+**/junit-report.xml
+
+# Experiment runs, evaluation artifacts & logs
+runs/
+runs_*/
+*.log
+temp_logs/
+downloaded_files/
+modifed pipeline/
+
+# BFCL downloaded data and generated evaluation output
+bfcl_data/
+bfcl_eval/result/
+bfcl_eval/score/
+bfcl_eval/.cache/
+
+# Benchmark runtime output artifacts
+*.pkl
+*.zip
+*.xlsx
+*.csv
+histogram.png
+test_image.png
+
+# IDE and Editor configurations
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Operating system files
+.DS_Store
+Thumbs.db
+# Clean repo additions: prevent bloated raw run artifacts & virtualenvs
+.venv/
+.venv-bfcl/
+runs*/
+experiment/raw_outputs/
+*.zip
+*.pptx
