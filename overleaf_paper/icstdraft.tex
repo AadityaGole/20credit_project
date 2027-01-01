@@ -1,0 +1,464 @@
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{graphicx}
+\usepackage{textcomp}
+\usepackage{xcolor}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{array}
+\usepackage{url}
+\usepackage[hidelinks]{hyperref}
+\usepackage{balance}
+
+\begin{document}
+
+\title{Fault Detection and Attribution Using Agentic AI}
+
+\author{\IEEEauthorblockN{Aaditya Gole\textsuperscript{1}, Chandrima Nandi\textsuperscript{1}, Mahima\textsuperscript{1}, and Meenakshi D'Souza\textsuperscript{1}}
+\IEEEauthorblockA{\textsuperscript{1}International Institute of Information Technology Bangalore (IIITB), Bengaluru, India\\
+Emails: \{aaditya.gole, chandrima.nandi, mahima.B, meenakshi\}@iiitb.ac.in}%
+\thanks{Artifact Repository: \url{https://github.com/AadityaGole/20credit_project}. Research supported in part by Siemens, Bangalore.}}
+
+\maketitle
+
+\begin{abstract}
+Multi-agent LLM pipelines decompose code synthesis and tool use across planning, coding, testing, and execution agents, yet when a pipeline fails it is hard to tell which component introduced the fault or how reliable self-generated tests are. We investigate fault detection, attribution, and specification-guided repair in agentic pipelines across two complementary stages. First, we conduct an exploratory fault attribution study on a three-agent Python pipeline over 14 MBPP tasks across 10 baseline runs and 16 natural-language prompt perturbations derived from the NLPerturbator taxonomy. We find high run-to-run stochasticity even at $T=0.0$ and severe test confirmation bias: generated tests pass generated code 98.06\% of the time (70.93\% when generated prompt-only), whereas true pass rates against reference suites and reference implementations sit at 48.81\% and 44.59--46.03\%, respectively, and input perturbations fail to localize component faults consistently. Second, to counter confirmation bias and move attribution to intermediate artifacts, we build Extended AgentCoder 2.0, which extracts three-stage formal specifications (Annotation $\rightarrow$ Lifting $\rightarrow$ Translation) before running Hypothesis property-based tests (PBT). Running solely on free-tier APIs, this raises accuracy over Vanilla AgentCoder on MBPP (50.2\% $\rightarrow$ 63.42\%, and 71.6\% in deep-dive runs), DS-1000 (1.9\% $\rightarrow$ 11.2\%), and API-Bank Level~1 (7.2\% $\rightarrow$ 47.87\%). We further port atomic deterministic pytest critics and in-place surgical repair to 80 stateful multi-turn tasks from the Berkeley Function Calling Leaderboard (BFCL). Although atomic property critics detect official BFCL failures with 69.7\% precision, controlled 5-arm trials (3 seeds, 2 rounds), category-guided two-stage repair (23.8\% vs.\ 32.5\% baseline; 39.6\% oracle), and a no-hallucination prompt ablation (18.8\% vs.\ 18.8\%) show that naive single-shot patching regresses valid trajectories due to Turn-0 static schema blindness and missing backend state checks. Introducing runtime tool resolution, deterministic patch guards, simulated state diffs, and a monotonic rollback loop eliminates all PASS $\rightarrow$ FAIL regressions (0/5) on a 12-task stratified subset while raising property-test validity to 84.6--89.7\%.
+\end{abstract}
+
+\begin{IEEEkeywords}
+Agentic AI, Fault Attribution, Property-Based Testing, Formal Specifications, Prompt Perturbation, Multi-Turn Tool Use, Software Testing
+\end{IEEEkeywords}
+
+\section{Introduction}
+Large Language Model (LLM)-powered multi-agent systems split complex software engineering workflows—such as requirement parsing, implementation, test generation, and execution—across specialized agents~\cite{cemri2025mast,huang2023agentcoder}. While splitting work improves modularity, it creates a fault attribution and verification problem: when the final output fails, an end-to-end verdict does not reveal whether the coding agent wrote buggy code, the test agent wrote faulty assertions, or an early misinterpretation cascaded across turns~\cite{zhang2025whowhen,chowdhury2026seta}. Even worse, when both candidate code and tests come from LLMs reading the same task description, example-based tests suffer from confirmation bias and pass buggy code.
+
+Inspired by statistical fault attribution in compound AI systems such as SETA~\cite{chowdhury2026seta}, we study this problem from two directions inside a unified experimental framework. We begin with an exploratory fault attribution and prompt-perturbation study on a linear three-agent Python pipeline (Section~\ref{sec:exploratory}) to test whether input-level perturbations and cross-evaluation modes ($G_M$, $R_G$, $G_G$) can expose component responsibility. Finding that end-to-end outcomes and surface prompt perturbations provide noisy attribution signals and mask high confirmation bias, we then pursue the structural remedies implied by those findings: generating intermediate formal specifications~\cite{li2025annotation,english2025verifiable}, decoupling verification via Property-Based Testing (PBT)~\cite{he2025pgs,jing2026pbtbench}, and inspecting intermediate execution traces in stateful multi-turn tool pipelines~\cite{patil2025bfcl} (Sections~\ref{sec:architecture}--\ref{sec:guardrails}).
+
+This paper makes the following contributions:
+\begin{enumerate}
+    \item \textbf{Empirical Analysis of Baseline Variability \& Prompt Perturbations}: Across 10 repeated runs at $T=0.0$ and 16 prompt-perturbation types on MBPP, we quantify the confirmation-bias gap between self-consistency ($G_G$: 98.06\% Path~A, 70.93\% Path~B) and reference-grounded accuracy ($G_M$: 48.81\%, $R_G$: 44.59--46.03\%) and show that prompt perturbations produce mixed deltas across configurations.
+    \item \textbf{Specification-Driven Code \& API Verification (Extended AgentCoder 2.0)}: We integrate a three-stage formal specification pipeline (\texttt{Annotation} $\rightarrow$ \texttt{Lifting} $\rightarrow$ \texttt{Translation}) with Hypothesis PBT, improving pass rates over Vanilla AgentCoder on MBPP (+13.2 to +21.4\,pp), DS-1000 (1.9\% $\rightarrow$ 11.2\%), and API-Bank Level~1 (7.2\% $\rightarrow$ 47.87\%) using only free-tier models.
+    \item \textbf{Controlled Audit of Trajectory Critics on BFCL}: We adapt formal specs into deterministic pytest critics over 80 BFCL multi-turn tasks, reaching 69.7\% fault precision, and conduct a 5-arm experiment (3 seeds, 2 rounds), a two-stage category-guided study, and a no-hallucination prompt ablation exposing why single-shot trajectory repair degrades accuracy (23.8--29.6\% vs.\ 32.5\% baseline and 39.6\% oracle).
+    \item \textbf{Monotonic Refinement with Structural \& Runtime Guardrails}: We design and evaluate a monotonic rollback engine combining runtime schema resolution, deterministic non-regression guards, mock environment state diffs, and gated turn re-rollouts, eliminating all $\text{PASS} \rightarrow \text{FAIL}$ regressions (0/5) on a stratified 12-task subset (\texttt{SUBSET\_12}).
+\end{enumerate}
+
+\section{Exploratory Fault Attribution Study}
+\label{sec:exploratory}
+
+\subsection{Three-Agent Baseline Pipeline and Cross-Evaluation}
+Before introducing formal specifications or multi-turn critics, we built a small, explicitly bounded three-agent pipeline (Fig.~\ref{fig:baseline_3agent}) to test whether component faults on Python synthesis tasks can be attributed through output cross-checking and input perturbations. Given a task prompt from Mostly Basic Python Problems (MBPP)~\cite{austin2021mbpp}, a \textit{Coding Agent} generates candidate code, a \textit{Test Case Generator Agent} generates unit tests under two visibility configurations—\textbf{Path~A} (receiving both the prompt and candidate code) and \textbf{Path~B} (receiving the prompt alone)—and a \textit{Test Executor Agent} runs the suites.
+
+To cross-check the Coding Agent and Test Generator without trusting self-tests blindly, we evaluate three complementary pairings against MBPP reference artifacts:
+\begin{itemize}
+    \item \textbf{$G_M$}: Generated code executed against MBPP reference tests (measures code correctness).
+    \item \textbf{$R_G$}: MBPP reference solution executed against generated tests (measures test soundness).
+    \item \textbf{$G_G$}: Generated code executed against generated tests (measures internal agreement / confirmation bias).
+\end{itemize}
+Experiments used a fixed subset of 14 randomly selected MBPP tasks (IDs 1, 3, 4, 5, 6, 9, 10, 11, 12, 13, 14, 18, 19, 20) accessed via Kilo Gateway~\cite{kilo2026} (\texttt{dots-studio/dots-3-note-preview:free}) at temperatures $T \in \{0.0, 0.2, 0.8\}$.
+
+\begin{figure}[t]
+    \centering
+    \includegraphics[width=\columnwidth]{figures/pipeline_baseline_3agent.png}
+    \caption{Exploratory three-agent baseline and prompt-perturbation harness comparing Path~A (prompt + code) and Path~B (prompt only) across $G_M$, $R_G$, and $G_G$.}
+    \label{fig:baseline_3agent}
+\end{figure}
+
+\subsection{10-Run Stochasticity \& Confirmation Bias}
+We ran 10 independent baseline executions on all 14 tasks with temperature fixed at $T=0.0$ across Path~A and Path~B. Even at $T=0.0$, pass rates fluctuated noticeably across repeated runs and tasks (e.g., shifting between 0\% and 100\% across runs 1--5 vs.\ 6--10 on several tasks). Crucially, $G_G$ reported a mean pass rate of \textbf{98.06\%} under Path~A and \textbf{70.93\%} under Path~B, whereas ground-truth-backed configurations averaged only \textbf{48.81\%} for $G_M$ (both paths) and \textbf{46.03\%} (Path~A) / \textbf{44.59\%} (Path~B) for $R_G$. When the test generator inspects candidate code (Path~A), it overwhelmingly approves buggy code ($G_G = 98.06\%$ vs.\ $G_M = 48.81\%$), confirming strong test confirmation bias.
+
+\subsection{Prompt-Level Fault Injection via NLPerturbator}
+Drawing on the \textit{NLPerturbator} taxonomy~\cite{chen2026nlperturbator}, we injected controlled input-level faults using 16 natural-language perturbation types spanning five categories (Table~\ref{tab:perturbations}). For each perturbation type and evaluation mode ($G_M$, $R_G$, $G_G$), we measured the average pass-rate change across the six $(T \in \{0, 0.2, 0.8\}) \times (\text{Path A, Path B})$ configurations:
+\begin{equation}
+    \Delta = P_{\text{baseline}} - P_{\text{perturbed}}
+\end{equation}
+where $\Delta > 0$ indicates performance degradation under perturbation.
+
+\begin{table}[t]
+\centering
+\caption{Prompt Perturbations and Mean $\Delta$ Across Modes ($G_G, G_M, R_G$)}
+\label{tab:perturbations}
+\footnotesize
+\setlength{\tabcolsep}{3.5pt}
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{@{}llccc@{}}
+\toprule
+\textbf{Category} & \textbf{Perturbation Type} & \textbf{$\Delta G_G$ (pp)} & \textbf{$\Delta G_M$ (pp)} & \textbf{$\Delta R_G$ (pp)} \\
+\midrule
+\multirow{5}{*}{Addition}
+ & Extra capital letter & $-0.11$ & $-5.07$ & $-1.08$ \\
+ & Extra space among words & $+0.71$ & $-5.80$ & $-2.11$ \\
+ & Extra space inside words & $-0.41$ & $-6.52$ & $-2.69$ \\
+ & Repeated characters & $+3.38$ & $-6.52$ & $+2.34$ \\
+ & Repeated words & $+0.91$ & $-4.35$ & $+1.40$ \\
+\midrule
+\multirow{4}{*}{Deletion}
+ & Character deletion & $+1.29$ & $-7.25$ & $-1.25$ \\
+ & Determiner deletion & $-0.68$ & $-7.25$ & $-1.89$ \\
+ & Preposition deletion & $+1.85$ & $-7.25$ & $+2.25$ \\
+ & Space deletion & $+1.35$ & $-7.25$ & $-2.07$ \\
+\midrule
+\multirow{4}{*}{Editing}
+ & Grammatical person var. & $-0.08$ & $-5.80$ & $+1.12$ \\
+ & Keyboard typo & $+0.67$ & $-5.80$ & $-1.38$ \\
+ & Synonym substitution & $+1.33$ & $+3.62$ & $+10.39$ \\
+ & Word class variation & $+0.09$ & $-5.07$ & $+0.12$ \\
+\midrule
+\multirow{2}{*}{Swap}
+ & Swap adjacent chars & $+0.13$ & $-5.07$ & $-0.88$ \\
+ & Swap adjacent words & $+0.51$ & $-5.80$ & $-0.41$ \\
+\midrule
+Paraphrase & Active/passive voice var. & $+0.24$ & $-7.25$ & $-2.59$ \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+Table~\ref{tab:perturbations} reveals a key negative finding for input-perturbation-based attribution: $G_M$ recorded negative deltas across 15 of 16 perturbation categories ($-4.35$ to $-7.25$\,pp), meaning baseline stochasticity outweighed perturbation sensitivity, while $G_G$ and $R_G$ exhibited mixed positive and negative signs. Only \textit{synonym substitution} yielded positive degradation across all three modes ($+1.33$, $+3.62$, $+10.39$\,pp; overall mean $+5.11$\,pp), whereas determiner deletion ($-3.27$\,pp overall) and extra space inside words ($-3.21$\,pp overall) showed negative averages. Thus, input-level prompt perturbation plus end-to-end outcome tracking alone cannot reliably isolate which agent caused a failure—motivating intermediate formal contracts, property-based testing, and trace-level fault localization.
+
+\section{Extended AgentCoder 2.0 \& Repair Architecture}
+\label{sec:architecture}
+
+\subsection{Formal Specifications and Dual-Track Property Testing}
+To eliminate test confirmation bias and anchor fault detection to explicit behavioral contracts, we built \textbf{Extended AgentCoder 2.0} (Fig.~\ref{fig:ext_arch}(a)) along with a sequential design-time variant (Fig.~\ref{fig:ext_arch}(b)). Before implementation, a \textit{Requirement Analyzer} extracts constraints and a \textit{Pre-Code Test Planner} defines observable boundary cases. Once code is generated, concrete unit testing runs alongside a three-stage \textit{Formal Specification} module:
+\begin{enumerate}
+    \item \textbf{Annotation}: Following document-to-specification extraction~\cite{li2025annotation}, the LLM identifies requirement-bearing sentences covering input domains, preconditions, behavior, and postconditions.
+    \item \textbf{Lifting}: Annotated rules are normalized into unambiguous, implementation-independent normative constraints (\textit{lifted natural language}), inspired by NL-to-formal-logic lifting and grounding benchmarks~\cite{english2025verifiable}.
+    \item \textbf{Translation}: Lifted rules are translated into a schema-validated JSON contract (\texttt{Precondition}, \texttt{Function}, \texttt{Postcondition}, \texttt{invariants}), retrying on validation failures.
+\end{enumerate}
+A \textit{Property Test Agent} then converts the contract into bounded Hypothesis checks (\texttt{max\_examples=30}, \texttt{deadline=1500\,ms}). Both suites execute in isolated subprocesses, returning stack traces and minimal counterexamples to the programmer agent.
+
+\begin{figure}[t]
+    \centering
+    \begin{minipage}[t]{0.48\columnwidth}
+        \centering
+        \includegraphics[height=0.34\textheight,keepaspectratio]{figures/pipeline_extended_agentcoder.png}\\[2pt]
+        {\small (a) Parallel unit and property branches}
+    \end{minipage}\hfill
+    \begin{minipage}[t]{0.48\columnwidth}
+        \centering
+        \includegraphics[height=0.34\textheight,keepaspectratio]{figures/pipeline_sequential_spec.png}\\[2pt]
+        {\small (b) Sequential design-time spec variant}
+    \end{minipage}
+    \caption{Extended AgentCoder 2.0 verification pipelines used across MBPP, DS-1000, and API-Bank: (a) dual-track formal spec + Hypothesis PBT pipeline; (b) sequential variant with optional pre-code specification.}
+    \label{fig:ext_arch}
+\end{figure}
+
+\subsection{Adapting Critics to Multi-Turn BFCL Trajectories}
+In BFCL~\cite{patil2025bfcl}, models emit multi-turn sequences of JSON tool calls evaluated against stateful mock environments (e.g., file systems, messaging, Twitter APIs), so randomized Hypothesis fuzzing over Python functions cannot be applied directly. Instead, \texttt{bfcl\_property\_test\_prompt.txt} generates deterministic pytest assertions inspecting recorded trajectory context (\texttt{CALLS}, \texttt{TOOL\_SCHEMAS}, \texttt{TRAJECTORY}, \texttt{TEXT\_RESPONSES}, and \texttt{FORMAL\_SPEC}), evaluated before and after trajectory refinement (Fig.~\ref{fig:bfcl_flow}). We iterated this prompt across three versions:
+\begin{itemize}
+    \item \textbf{v1 (Pilot)}: Allowed direct dictionary indexing and hardcoded workflows; 10/15 pilot suites failed (13 errors including \texttt{KeyError} crashes).
+    \item \textbf{v2 (Grounded Monolithic)}: Enforced safe \texttt{.get()}/\texttt{in} lookups, traversal over \texttt{FORMAL\_SPEC["operations"]}, and non-vacuous checks, raising suite validity to 61.3\% over 80 tasks.
+    \item \textbf{v3 (Atomic Checks)}: Required $\ge 2$ separate atomic \texttt{test\_*} functions (schema existence, required actions, parameter constraints) to prevent test masking and localize failures.
+\end{itemize}
+
+\begin{figure}[t]
+    \centering
+    \includegraphics[width=\columnwidth]{figures/pipeline_bfcl_flow.png}
+    \caption{End-to-end BFCL trajectory verification and refinement flow (dashed boxes denote prompt templates; official checker executes pre- and post-refinement).}
+    \label{fig:bfcl_flow}
+\end{figure}
+
+\subsection{Repair Progression and Monotonic Guardrails}
+\label{sec:guardrails}
+Early BFCL repair iterations (Fig.~\ref{fig:bfcl_evo}) revealed severe structural sensitivity: while Gen~1 had no feedback loop (10.0\% on \texttt{miss\_param}), Gen~2 asked an LLM to rewrite the full multi-turn trajectory JSON, causing turn compression ($5 \rightarrow 4$) and dropping assistant messages (0/9 repaired tasks passed BFCL). Gen~3 switched to call indexing (\texttt{Call \#0..\#N}) and atomic in-place patches (\texttt{modify}, \texttt{delete}, \texttt{insert\_after}) coupled with \texttt{REAL\_BUG} vs.\ \texttt{SPEC\_ERROR} triage, preserving 100\% of turn counts and doubling \texttt{miss\_param} accuracy (10.0\% $\rightarrow$ 20.0\%) in focused testing.
+
+We next built a two-stage pipeline (Fig.~\ref{fig:two_stage}) that reads \texttt{property\_test\_results.json}, tags failures with structured error codes (\texttt{E\_TOOL\_NOT\_IN\_SCHEMA}, \texttt{E\_MISSING\_PARAM\_OR\_STEP}, \texttt{E\_ARG\_TYPE\_MISMATCH}, \texttt{E\_TRAJECTORY\_SEQUENCE}, \texttt{E\_TEST\_LOOKUP\_CRASH}, \texttt{E\_TEST\_SYNTAX}), runs a BFCL Category Classifier (\texttt{bfcl\_category\_prompt.txt}), and applies category-guided surgical repair (\texttt{bfcl\_repair\_prompt.txt}). Finally, to resolve regressions observed in single-shot repair, we introduced a dataset-independent \texttt{MonotonicRefinementEngine} (Versions V1--V5.1) combining: (1) lexicographic scoring $(\text{\#pass}, -\text{fail}, -\text{extra\_penalty})$ with automatic rollback; (2) parameter-negation probing to detect brittle \texttt{SPEC\_ERROR} tests; (3) episodic and semantic memory; (4) \texttt{RUNTIME\_AVAILABLE\_TOOLS} resolution across \texttt{involved\_classes} plus deterministic structural guards (\texttt{turn\_emptied\_by\_patch}, \texttt{unlocked\_runtime\_tool\_deleted}, \texttt{identifier\_corrupted\_by\_patch}, \texttt{tag\_duplicated\_into\_content}); and (5) simulated mock environment state diffs, an online duplicate-error circuit breaker, and gated closed-loop turn re-rollouts.
+
+\begin{figure}[t]
+    \centering
+    \includegraphics[width=\columnwidth]{figures/pipeline_bfcl_evolution.png}
+    \caption{Evolution of BFCL repair architectures from passive observation (Gen~1) and turn-collapsing full rewrites (Gen~2) to structure-preserving surgical patching (Gen~3).}
+    \label{fig:bfcl_evo}
+\end{figure}
+
+\begin{figure}[t]
+    \centering
+    \includegraphics[width=\columnwidth]{figures/pipeline_two_stage_bfcl.png}
+    \caption{Two-stage category-guided BFCL repair pipeline with JSON failure ingestion, diagnostic error codes, and post-repair verification.}
+    \label{fig:two_stage}
+\end{figure}
+
+\section{Experimental Configuration}
+
+\subsection{Benchmarks and Answer-Blind Isolation}
+Beyond the 14-task MBPP perturbation study, we evaluate Extended AgentCoder 2.0 on full \textbf{MBPP} (257 test tasks), \textbf{DS-1000}~\cite{lai2023ds1000} (1,000 tasks across 7 libraries), and \textbf{API-Bank}~\cite{li2023apibank} (Level~1: 389/399 turns; Level~2: 119/135 turns). On \textbf{BFCL Multi-Turn}, we evaluate 80 tasks (20 each from \texttt{multi\_turn\_base}, \texttt{multi\_turn\_miss\_func}, \texttt{multi\_turn\_miss\_param}, and \texttt{multi\_turn\_long\_context}) using BFCL's official \texttt{multi\_turn\_checker} with strict answer-blind isolation (\texttt{gold\_loaded\_after\_generation = true}).
+
+\subsection{Free-Tier API Infrastructure and Harness Fix}
+All experiments executed exclusively on free-tier OpenAI-compatible gateways:
+\begin{itemize}
+    \item \textbf{Kilo Gateway}: Ran \texttt{dots-studio/dots-3-note-preview:free} for the MBPP-14 baseline/perturbation study, and \texttt{liquid/lfm-2.5-2.6b:free} for MBPP-257, DS-1000, API-Bank, and an initial 800-task BFCL run. Auditing the 800-task BFCL run (396/800 reported) uncovered a BFCL harness defect where unsanitized colons (\texttt{:}) in model identifiers caused 384/404 failures via Python \texttt{SyntaxError} during mock \texttt{eval()}. We corrected identifier mapping and migrated BFCL evaluations to Google AI Studio.
+    \item \textbf{Google AI Studio Free Tier}: Used \texttt{gemini-3.5-flash-lite} for BFCL trajectory generation, formal specs, property tests (v1--v3), and V1--V5.1 loop runs, and \texttt{gemini-3.1-flash-lite} for classification, repair, 5-arm runs, and ablations under 4.0--4.2\,s pacing (respecting 15\,RPM / 500\,RPD caps).
+\end{itemize}
+
+\subsection{Controlled 5-Arm Trial and Ablations}
+To isolate feedback efficacy cleanly, we ran five arms across all 80 BFCL tasks, 3 seeds (\{42, 43, 44\}), and 2 rounds using byte-identical repair templates varying only in \texttt{\{feedback\}} (verified for zero gold leakage outside A3): \textbf{A0} (no repair), \textbf{A1} (v3 property failures), \textbf{A2} (generic prompt), \textbf{A3} (\textit{ORACLE}, official BFCL checker errors), and \textbf{A4} (superficial tool-presence/count checks only). We further ran a 16-task \textbf{No-Hallucination Prompt Ablation} (8 A0-passing + 8 A0-failing) stripping all explicit ``do not hallucinate / never invent'' lines, a fresh 12-task full rerun (\textbf{\texttt{SUBSET\_12}}, 3 per category), and seven incremental monotonic loop upgrades (\textbf{V1--V5.1}) on \texttt{SUBSET\_12}.
+
+\section{Results}
+
+\subsection{Code Synthesis and API-Bank}
+Table~\ref{tab:code_benchmarks} shows Vanilla vs.\ Extended AgentCoder 2.0 on code and single-turn API benchmarks. Adding formal specs and Hypothesis counterexamples improves MBPP from 50.2\% to 63.42\% (reaching 71.6\% in deep-dive evaluation), DS-1000 nearly $6\times$ from 1.9\% to 11.2\% across 1,000 tasks, and API-Bank Level~1 from 7.2\% to 47.87\%.
+
+\begin{table}[t]
+\centering
+\caption{Code Synthesis and API-Bank Results (Kilo Gateway)}
+\label{tab:code_benchmarks}
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{@{}llrr@{}}
+\toprule
+\textbf{Benchmark} & \textbf{Method} & \textbf{Passed / Total} & \textbf{Accuracy} \\
+\midrule
+MBPP & Vanilla AgentCoder & 129 / 257 & 50.2\% \\
+MBPP & \textbf{Extended 2.0} & \textbf{163 / 257} \textit{(184)} & \textbf{63.42\%} \textit{(71.6\%)} \\
+\midrule
+DS-1000 & Vanilla AgentCoder & 19 / 1,000 & 1.9\% \\
+DS-1000 & \textbf{Extended 2.0} & \textbf{112 / 1,000} & \textbf{11.2\%} \\
+\midrule
+API-Bank L1 & Vanilla AgentCoder & 28 / 389 turns & 7.2\% \\
+API-Bank L1 & \textbf{Extended 2.0 v4} & \textbf{191 / 399 turns} & \textbf{47.87\%} \\
+\midrule
+API-Bank L2 & Vanilla AgentCoder & 18 / 119 turns & 15.1\% \\
+API-Bank L2 & \textbf{Extended 2.0 v4} & \textbf{22 / 135 turns} & \textbf{16.30\%} \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\subsection{BFCL Critic Prompt Evolution and Detector Quality}
+Table~\ref{tab:prompt_evo} tracks pytest suite pass rates from v1 to v3 against the BFCL A0 baseline, and Table~\ref{tab:detector} shows the confusion matrix of v3 property alarms predicting BFCL failures on A0 trajectories. Defensive indexing and operation traversal raised suite validity from 33.3\% (v1) to 61.3\% (v2), while v3 atomic checks achieved 58.8\% pass rate overall (90.0\% on \texttt{base} and 85.0\% rejection on \texttt{miss\_func}). As a fault detector, v3 reached \textbf{69.7\% precision} (23~TP, 10~FP), but \textbf{0\% of generated checks inspected post-execution mock state}, causing 31 false negatives (\textbf{42.6\% recall}, F1 $= 0.529$).
+
+\begin{table}[t]
+\centering
+\caption{BFCL Property Test Pass Rates Across Prompt Versions}
+\label{tab:prompt_evo}
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+\textbf{Category} & \textbf{v1 (Pilot)} & \textbf{v2 (Ground.)} & \textbf{v3 (Atomic)} & \textbf{BFCL A0} \\
+\midrule
+\texttt{base} & 1/5 (20\%) & 16/20 (80\%) & 18/20 (90\%) & 9/20 (45\%) \\
+\texttt{miss\_func} & 1/5 (20\%) & 4/20 (20\%) & 3/20 (15\%) & 5/20 (25\%) \\
+\texttt{miss\_param} & 3/5 (60\%) & 15/20 (75\%) & 11/20 (55\%) & 4/20 (20\%) \\
+\texttt{long\_ctx} & --- & 14/20 (70\%) & 15/20 (75\%) & 8/20 (40\%) \\
+\midrule
+\textbf{Total} & \textbf{5/15 (33.3\%)} & \textbf{49/80 (61.3\%)} & \textbf{47/80 (58.8\%)} & \textbf{26/80 (32.5\%)} \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\begin{table}[t]
+\centering
+\caption{Property Test Detector Quality on A0 Trajectories ($N{=}80$)}
+\label{tab:detector}
+\begin{tabular}{@{}lcc@{}}
+\toprule
+\textbf{Property Suite Verdict} & \textbf{BFCL Fail} & \textbf{BFCL Pass} \\
+\midrule
+Property Failed (Alarm) & \textbf{23} (TP) & \textbf{10} (FP) \\
+Property Passed (No Alarm) & \textbf{31} (FN) & \textbf{16} (TN) \\
+\midrule
+\multicolumn{3}{c}{\textbf{Precision}: 69.7\% \quad \textbf{Recall}: 42.6\% \quad \textbf{F1}: 0.529} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Controlled 5-Arm Experiment and Prompt Ablations}
+Table~\ref{tab:arms} reports 3-seed mean pass rates across Arms A0--A4. Property-critic feedback (A1, 29.6\%) did not beat A0 (32.5\%, exact McNemar $p=1.000$, 95\% CI $[-3.8\%, 0.0\%]$) or generic feedback A2 (32.9\%, $p=1.000$), whereas ORACLE A3 reached 37.9\% (R1) and 39.6\% (R2) (+4 fixed, 0 broken), revealing a 6.6--8.3\,pp ceiling gap due to invisible mock state diffs.
+
+\begin{table}[t]
+\centering
+\caption{Controlled 5-Arm BFCL Experiment (80 Tasks $\times$ 3 Seeds)}
+\label{tab:arms}
+\footnotesize
+\setlength{\tabcolsep}{3.5pt}
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+\textbf{Arm} & \textbf{R1 / 80} & \textbf{R1 Rate} & \textbf{R2 Rate} & \textbf{Tokens (R1)} \\
+\midrule
+\textbf{A0} (Baseline) & 26.0 & 32.5\% & 32.5\% & 0 \\
+\textbf{A1} (Property Critic) & 23.7 & 29.6\% & 29.6\% & 214,957 \\
+\textbf{A2} (Generic Feedback) & 26.3 & 32.9\% & 32.9\% & 203,993 \\
+\textbf{A3} (ORACLE, Non-Depl.) & \textbf{30.3} & \textbf{37.9\%} & \textbf{39.6\%} & 458,292 \\
+\textbf{A4} (Superficial Only) & 22.0 & 27.5\% & 27.5\% & 107,998 \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+Deploying two-stage category-guided repair on all 80 tasks scored 19/80 (23.8\%): \texttt{miss\_func} dropped from 5/20 to 0/20 despite 76.5\% classifier recall (13/17). Removing all ``no hallucination'' wording in the 16-task ablation (Table~\ref{tab:ablations}) produced identical accuracy (3/16 = 18.8\% vs.\ 18.8\%) and broke the same five tasks. On the fresh \texttt{SUBSET\_12} rerun (Table~\ref{tab:subset12}), property passes improved on 4/6 failing suites, yet BFCL dropped from 5/12 (41.7\%) to 4/12 (33.3\%) because \texttt{miss\_func\_3} deleted dynamically unlocked \texttt{find} (raising pytest $1/3 \rightarrow 3/3$ while triggering \texttt{empty\_turn\_model\_response}).
+
+\begin{table}[t]
+\centering
+\caption{Single-Shot Ablations vs.\ Fresh \protect\texttt{SUBSET\_12} Rerun}
+\label{tab:ablations}
+\footnotesize
+\setlength{\tabcolsep}{3.5pt}
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{@{}lccc@{}}
+\toprule
+\textbf{Experiment} & \textbf{Scale} & \textbf{Before} & \textbf{After Repair} \\
+\midrule
+Monolithic Classified & 80 & 26/80 (32.5\%) & 25/80 (31.2\%) \\
+Two-Stage Category-Guided & 80 & 26/80 (32.5\%) & 19/80 (23.8\%) \\
+No-Hallucination (Strict) & 16 & 8/16 (50.0\%) & 3/16 (18.8\%) \\
+No-Hallucination (Relaxed) & 16 & 8/16 (50.0\%) & 3/16 (18.8\%) \\
+\texttt{SUBSET\_12} Fresh Full Rerun & 12 & 5/12 (41.7\%) & 4/12 (33.3\%) \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\begin{table}[t]
+\centering
+\caption{Fresh End-to-End \protect\texttt{SUBSET\_12} (Single-Shot Refinement)}
+\label{tab:subset12}
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+\textbf{Problem ID} & \textbf{Prop Pre} & \textbf{BFCL Pre} & \textbf{Prop Post} & \textbf{BFCL Post} \\
+\midrule
+\texttt{base\_3} & 2/2 & PASS & 2/2 & PASS \\
+\texttt{base\_1} & 4/4 & PASS & 4/4 & PASS \\
+\texttt{base\_10} & 4/10 & FAIL & 7/10 & FAIL \\
+\texttt{miss\_func\_3} & 1/3 & PASS & \textbf{3/3} & \textbf{FAIL} \\
+\texttt{miss\_func\_0} & 2/3 & FAIL & 3/3 & FAIL \\
+\texttt{miss\_func\_1} & 2/2 & FAIL & 2/2 & FAIL \\
+\texttt{miss\_param\_1} & 3/4 & PASS & 4/4 & PASS \\
+\texttt{miss\_param\_11} & 1/2 & FAIL & 1/2 & FAIL \\
+\texttt{miss\_param\_3} & 1/2 & FAIL & 1/2 & FAIL \\
+\texttt{long\_ctx\_3} & 2/2 & PASS & 2/2 & PASS \\
+\texttt{long\_ctx\_17} & 4/4 & FAIL & 4/4 & FAIL \\
+\texttt{long\_ctx\_4} & 4/4 & FAIL & 4/4 & FAIL \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\subsection{Monotonic Refinement Loop Results (V1--V5.1)}
+Table~\ref{tab:v1_v5} summarizes the seven iterative loop upgrades evaluated on \texttt{SUBSET\_12} using \texttt{gemini-3.5-flash-lite}. Adding \texttt{RUNTIME\_AVAILABLE\_TOOLS} and structural guards in V3b eliminated regressions completely (0/5). Integrating mock state diffs, execution traces, and replay in V4--V5 pushed property passes to \textbf{35/39 (89.7\%)} and yielded our first truncated-episode rescue (\texttt{multi\_turn\_miss\_param\_3}, $2/3 \rightarrow 3/3$ turns, $\text{FAIL} \rightarrow \text{PASS}$). Finally, gating \texttt{should\_reroll} and enforcing \texttt{tag\_duplicated\_into\_content} in V5.1 restored \textbf{0/5 regressions} (BFCL 5/12 $\rightarrow$ 5/12; Prop 31/39 $\rightarrow$ 33/39, 84.6\%; 70/70 unit tests passing across core, refinement engine, and structural validator suites).
+
+\begin{table}[t]
+\centering
+\caption{Monotonic Refinement Progression on \protect\texttt{SUBSET\_12} (V1--V5.1)}
+\label{tab:v1_v5}
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{@{}lccc@{}}
+\toprule
+\textbf{Version} & \textbf{Prop Pre $\rightarrow$ Post} & \textbf{BFCL Pre $\rightarrow$ Post} & \textbf{Regress.} \\
+\midrule
+\textbf{V1} (Monotonic v5) & 32/39 $\rightarrow$ 35/39 & 7/12 $\rightarrow$ 6/12 & 1 \\
+\textbf{V2} (Prompt Overhaul) & 32/43 $\rightarrow$ 37/43 & 6/12 $\rightarrow$ 4/12 & 2 \\
+\textbf{V3a} (Holdout + Empty Guard) & 36/45 $\rightarrow$ 38/45 & 6/12 $\rightarrow$ 4/12 & 2 \\
+\textbf{V3b} (+ Runtime Tools) & 33/43 $\rightarrow$ 37/43 & 5/12 $\rightarrow$ 5/12 & \textbf{0} \\
+\textbf{V4} (+ State Diff \& Replay) & 31/39 $\rightarrow$ 32/39 & 5/12 $\rightarrow$ 5/12 & \textbf{0} \\
+\textbf{V5} (Replay Fix; 1 Rescue) & 31/39 $\rightarrow$ \textbf{35/39} & 5/12 $\rightarrow$ 4/12 & 2 \\
+\textbf{V5.1} (Gated Reroll + Tag Guard) & 31/39 $\rightarrow$ 33/39 & 5/12 $\rightarrow$ 5/12 & \textbf{0} \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\section{Related Work}
+Our work sits at the intersection of three active threads (Table~\ref{tab:related}): multi-agent failure attribution, trace-based behavioral testing, and specification-driven code synthesis.
+
+\textit{Automated Failure Attribution.} Zhang et al.~\cite{zhang2025whowhen} introduced \textit{Who\&When} (184 failure logs from 127 systems), showing that general LLM judges achieve 53.5\% agent-level accuracy but only 14.2\% decisive-step accuracy. Chowdhury and D'Souza~\cite{chowdhury2026seta} proposed \textit{SETA} for statistical fault attribution via perturbation propagation in compound neural pipelines. Ge et al.~\cite{ge2026famas} adapted spectrum-based fault localization in \textit{FAMAS} (57.61\% agent-level and 29.35\% action-level accuracy over $k=20$ replays). Learning-based attribution frameworks such as \textit{AgenTracer}~\cite{zhang2025agentracer} (counterfactual replay + fault injection, GRPO-trained Qwen3-8B) and \textit{AEGIS}~\cite{kong2026aegis} (9,533 error trajectories classified under the 14-mode MAST taxonomy~\cite{cemri2025mast}) improve attribution accuracy but depend on ground-truth counterfactuals, expensive repeated rollouts, or fixed failure taxonomies.
+
+\textit{Behavioral \& Perturbation Testing.} Chen et al.~\cite{chen2026nlperturbator} cataloged 18 natural-language perturbation types in \textit{NLPerturbator}, showing Code LLM drops up to 21.2\%. Marimuthu~\cite{marimuthu2026morphagent} introduced \textit{MORPHAGENT}, applying goal-preservation, coordination-consistency, and tool-use integrity metamorphic relations over execution traces (82.0\% detection, 6.1\% false positives). Our exploratory study tests NLPerturbator-style fault injection inside a multi-agent Python loop, while our main framework embeds formal-spec property critics directly as runtime verification gates.
+
+\textit{Formal Specifications \& Property-Based Testing.} Multi-agent code generators like \textit{AgentCoder}~\cite{huang2023agentcoder} suffer confirmation bias from example tests. Recent methods mitigate this by extracting two-stage formal specifications from documents~\cite{li2025annotation}, lifting/grounding NL into verifiable temporal logic~\cite{english2025verifiable}, using structurally minimal PBT counterexamples for LLM refinement (\textit{PGS}~\cite{he2025pgs}), and benchmarking PBT generation (\textit{PBT-Bench}~\cite{jing2026pbtbench}). We extend this line from standalone code synthesis to stateful multi-turn tool trajectories on BFCL.
+
+\begin{table}[t]
+\centering
+\caption{Comparison with Related Multi-Agent Attribution and Testing Systems}
+\label{tab:related}
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{@{}p{1.8cm}p{2.2cm}p{2.4cm}p{2.1cm}@{}}
+\toprule
+\textbf{Work} & \textbf{Objective} & \textbf{Core Mechanism} & \textbf{Main Limitation} \\
+\midrule
+SETA~\cite{chowdhury2026seta} & Statistical attribution in compound AI & Perturbation propagation + failure contribution & Targets CNN pipelines with pseudo-oracles \\
+Who\&When~\cite{zhang2025whowhen} & Identify failing agent \& decisive step & LLM-judge traces (All-at-Once / Step / Binary) & 14.2\% step accuracy; manual labeling cost \\
+FAMAS~\cite{ge2026famas} & Rank suspicious agents \& actions & Trajectory replay ($k{=}20$) + Kulczynski2 SBFL & High replay cost; relies on LLM trace abstraction \\
+AgenTracer~\cite{zhang2025agentracer} & Train dedicated 8B attribution model & Counterfactual replay + programmatic fault injection & Needs ground-truth solutions for annotation \\
+AEGIS~\cite{kong2026aegis} & Large-scale attribution dataset \& models & Context-aware prompt / response injection (MAST) & Bounded by 14 predefined error modes \\
+MORPHAGENT~\cite{marimuthu2026morphagent} & Detect MAS behavioral violations & Trace-based metamorphic relations & Detection focus; relies on hand-crafted relations \\
+\textbf{Ours} & Attribution + specification-guided repair & Prompt perturbations; 3-stage spec + PBT; monotonic guardrails & Bounded by base multi-turn step budgets \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\section{Threats to Validity}
+\textbf{Construct Validity.} On MBPP-14, $G_G$ conflates genuine correctness with correlated errors; pairing $G_G$ with $G_M$ and $R_G$ isolates this bias. On BFCL, property suite passes verify contract satisfaction rather than hidden mock ground-truth equivalence, explaining why \texttt{miss\_func\_3} passed 3/3 property tests while failing BFCL before V3b guards were added.
+\textbf{Internal Validity.} LLM inference exhibits run-to-run variance even at $T=0.0$ (Section~\ref{sec:exploratory}). For 5-arm BFCL trials we fixed cached A0 trajectories and ran 3 seeds across byte-identical templates, and for V5/V5.1 we ran apples-to-apples comparisons on identical V4 Phase-1 artifacts. We also fixed the BFCL colon-sanitization harness bug before reporting any BFCL accuracy figures.
+\textbf{External Validity.} All runs used lightweight free-tier models (\texttt{dots-3-note-preview:free}, \texttt{lfm-2.5-2.6b:free}, \texttt{gemini-3.5/3.1-flash-lite}), and the exploratory perturbation and monotonic refinement studies used targeted subsets (14 MBPP tasks; 12 BFCL tasks) due to 500\,RPD free-tier limits. Scaling V5.1 to all 800 BFCL tasks and frontier models remains future work.
+
+\section{Conclusion and Future Work}
+Combining our exploratory fault-attribution study with Extended AgentCoder 2.0 reveals a consistent picture across code synthesis and agentic tool use. End-to-end execution metrics and prompt-level perturbations alone cannot reliably localize component faults or prevent example-test confirmation bias ($G_G = 98.06\%$ vs.\ $G_M = 48.81\%$). Grounding verification in three-stage formal specifications and Hypothesis property tests yields substantial accuracy gains on MBPP (+13.2 to +21.4\,pp), DS-1000 (+9.3\,pp), and API-Bank Level~1 (+40.67\,pp). Transferring property critics to stateful BFCL trajectories exposes a subtler failure mode: static Turn-0 schemas and unmonitored mock states cause naive surgical repairs to regress passing episodes. Adding runtime tool schemas, deterministic structural guards, mock state diffs, and monotonic rollback gating eliminates regressions (0/5) and enables truncated-episode recovery. Future work will scale V5.1 to full 800-task BFCL evaluations and combine trace-level spectrum attribution with property-based verification across stronger reasoning models.
+
+\balance
+\begin{thebibliography}{99}
+
+\bibitem{chowdhury2026seta}
+S. Chowdhury and M. D'Souza, ``SETA: Statistical fault attribution for compound AI systems,'' in \textit{Proc. IEEE/ACM 5th Int. Conf. AI Engineering: Software Engineering for AI (CAIN)}, 2026. [Online]. Available: \url{https://doi.org/10.1145/3793653.3793764}
+
+\bibitem{cemri2025mast}
+M. Cemri, M. Z. Pan, S. Yang, L. A. Agrawal, B. Chopra, R. Tiwari, K. Keutzer, A. Parameswaran, D. Klein, K. Ramchandran, M. Zaharia, J. E. Gonzalez, and I. Stoica, ``Why do multi-agent LLM systems fail?'' arXiv preprint arXiv:2503.13657, 2025. [Online]. Available: \url{https://arxiv.org/abs/2503.13657}
+
+\bibitem{kilo2026}
+Kilo Code, Inc., ``Kilo -- Open source AI coding agent in IDE, CLI and cloud,'' 2026. [Online]. Available: \url{https://kilo.ai/}
+
+\bibitem{chen2026nlperturbator}
+J. Chen, Z. Li, X. Hu, and X. Xia, ``NLPerturbator: Studying the robustness of code LLMs to natural language variations,'' \textit{ACM Trans. Softw. Eng. Methodol.}, vol.~35, no.~4, pp.~1--20, 2026. [Online]. Available: \url{https://doi.org/10.1145/3745764}
+
+\bibitem{zhang2025whowhen}
+S. Zhang, M. Yin, J. Zhang, J. Liu, Z. Han, J. Zhang, B. Li, C. Wang, H. Wang, Y. Chen, and Q. Wu, ``Which agent causes task failures and when? On automated failure attribution of LLM multi-agent systems,'' in \textit{Proc. Int. Conf. Machine Learning (ICML)}, 2025, arXiv:2505.00212. [Online]. Available: \url{https://arxiv.org/abs/2505.00212}
+
+\bibitem{ge2026famas}
+Y. Ge, L. Xie, Z. Li, Y. Pei, and T. Zhang, ``Who is introducing the failure? Automatically attributing failures of multi-agent systems via spectrum analysis,'' \textit{Proc. ACM Softw. Eng.}, vol.~3, FSE, 2026, arXiv:2509.13782. [Online]. Available: \url{https://doi.org/10.1145/3797113}
+
+\bibitem{zhang2025agentracer}
+G. Zhang, J. Wang, J. Chen, W. Zhou, K. Wang, and S. Yan, ``AgenTracer: Who is inducing failure in the LLM agentic systems?'' arXiv preprint arXiv:2509.03312, 2025. [Online]. Available: \url{https://arxiv.org/abs/2509.03312}
+
+\bibitem{kong2026aegis}
+F. Kong, R. Zhang, H. Yin, G. Zhang, X. Zhang, Z. Chen, Z. Zhang, X. Zhang, S.-C. Zhu, and X. Feng, ``AEGIS: Automated error generation and attribution for multi-agent systems,'' arXiv preprint arXiv:2509.14295, 2025. [Online]. Available: \url{https://arxiv.org/abs/2509.14295}
+
+\bibitem{marimuthu2026morphagent}
+G. Marimuthu, ``Metamorphic testing of multi-agent LLM systems: A trace-based behavioral oracle framework,'' in \textit{Proc. IEEE Int. Conf. Artificial Intelligence Testing (AITest)}, 2026, pp.~185--192. [Online]. Available: \url{https://ieeexplore.ieee.org/document/11662476/}
+
+\bibitem{huang2023agentcoder}
+D. Huang, J. M. Zhang, M. Luck, Q. Bu, Y. Qing, and H. Cui, ``AgentCoder: Multi-agent-based code generation with iterative testing and optimisation,'' arXiv preprint arXiv:2312.13010, 2023. [Online]. Available: \url{https://arxiv.org/abs/2312.13010}
+
+\bibitem{li2025annotation}
+H. Li, Z. Dong, S. Wang, H. Zhang, L. Shen, X. Peng, and D. She, ``Extracting formal specifications from documents using LLMs for automated testing,'' arXiv preprint arXiv:2504.01294, 2025. [Online]. Available: \url{https://arxiv.org/abs/2504.01294}
+
+\bibitem{english2025verifiable}
+W. English, C. Walker, D. Simon, S. Jha, and R. Ewetz, ``Verifiable natural language to linear temporal logic translation: A benchmark dataset and evaluation suite,'' arXiv preprint arXiv:2507.00877, 2025. [Online]. Available: \url{https://arxiv.org/abs/2507.00877}
+
+\bibitem{he2025pgs}
+L. He, Z. Chen, X. Gao, Z. Zhang, and L. Sheng, ``Effective LLM code refinement via property-oriented and structurally minimal feedback,'' in \textit{Proc. Int. Conf. Machine Learning (ICML)}, arXiv:2506.18315, 2025. [Online]. Available: \url{https://arxiv.org/abs/2506.18315}
+
+\bibitem{jing2026pbtbench}
+L. Jing, X. Wang, L. Zhang, and S. S. Du, ``PBT-Bench: Benchmarking AI agents on property-based testing,'' arXiv preprint arXiv:2605.15229, 2026. [Online]. Available: \url{https://arxiv.org/abs/2605.15229}
+
+\bibitem{austin2021mbpp}
+J. Austin \textit{et al.}, ``Program synthesis with large language models,'' arXiv preprint arXiv:2108.07732, 2021. [Online]. Available: \url{https://arxiv.org/abs/2108.07732}
+
+\bibitem{lai2023ds1000}
+Y. Lai \textit{et al.}, ``DS-1000: A natural and reliable benchmark for data science code generation,'' in \textit{Proc. 40th Int. Conf. Machine Learning (ICML)}, PMLR vol.~202, 2023, pp.~18319--18345. [Online]. Available: \url{https://proceedings.mlr.press/v202/lai23b.html}
+
+\bibitem{li2023apibank}
+M. Li \textit{et al.}, ``API-Bank: A comprehensive benchmark for tool-augmented LLMs,'' in \textit{Proc. Conf. Empirical Methods in Natural Language Processing (EMNLP)}, 2023, pp.~3102--3116. [Online]. Available: \url{https://aclanthology.org/2023.emnlp-main.187/}
+
+\bibitem{patil2025bfcl}
+S. G. Patil, H. Mao, F. Yan, C. C.-J. Ji, V. Suresh, I. Stoica, and J. E. Gonzalez, ``The Berkeley Function Calling Leaderboard (BFCL): From tool use to agentic evaluation of large language models,'' in \textit{Proc. 42nd Int. Conf. Machine Learning (ICML)}, PMLR vol.~267, 2025, pp.~48371--48392. [Online]. Available: \url{https://proceedings.mlr.press/v267/patil25a.html}
+
+\end{thebibliography}
+
+\end{document}
