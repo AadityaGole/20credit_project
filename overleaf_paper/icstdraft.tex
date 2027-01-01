@@ -17,10 +17,18 @@
 
 \title{Fault Detection and Attribution Using Agentic AI}
 
-\author{\IEEEauthorblockN{Aaditya Gole\textsuperscript{1}, Chandrima Nandi\textsuperscript{1}, Mahima\textsuperscript{1}, and Meenakshi D'Souza\textsuperscript{1}}
-\IEEEauthorblockA{\textsuperscript{1}International Institute of Information Technology Bangalore (IIITB), Bengaluru, India\\
-Emails: \{aaditya.gole, chandrima.nandi, mahima.B, meenakshi\}@iiitb.ac.in}%
-\thanks{Artifact Repository: \url{https://github.com/AadityaGole/20credit_project}. Research supported in part by Siemens, Bangalore.}}
+\author{\IEEEauthorblockN{Aaditya Gole}
+\IEEEauthorblockA{\textit{Department of Computer Science and Engineering}\\
+\textit{International Institute of Information Technology Bangalore}\\
+Bengaluru, India\\
+aaditya.gole@iiitb.ac.in}
+\and
+\IEEEauthorblockN{Chandrima Nandi}
+\IEEEauthorblockA{\textit{Department of Computer Science and Engineering}\\
+\textit{International Institute of Information Technology Bangalore}\\
+Bengaluru, India\\
+chandrima.nandi@iiitb.ac.in}%
+\thanks{Artifact repository: \url{https://github.com/AadityaGole/20credit_project}.}}
 
 \maketitle
 
@@ -35,7 +43,7 @@ Agentic AI, Fault Attribution, Property-Based Testing, Formal Specifications, Pr
 \section{Introduction}
 Large Language Model (LLM)-powered multi-agent systems split complex software engineering workflows—such as requirement parsing, implementation, test generation, and execution—across specialized agents~\cite{cemri2025mast,huang2023agentcoder}. While splitting work improves modularity, it creates a fault attribution and verification problem: when the final output fails, an end-to-end verdict does not reveal whether the coding agent wrote buggy code, the test agent wrote faulty assertions, or an early misinterpretation cascaded across turns~\cite{zhang2025whowhen,chowdhury2026seta}. Even worse, when both candidate code and tests come from LLMs reading the same task description, example-based tests suffer from confirmation bias and pass buggy code.
 
-Inspired by statistical fault attribution in compound AI systems such as SETA~\cite{chowdhury2026seta}, we study this problem from two directions inside a unified experimental framework. We begin with an exploratory fault attribution and prompt-perturbation study on a linear three-agent Python pipeline (Section~\ref{sec:exploratory}) to test whether input-level perturbations and cross-evaluation modes ($G_M$, $R_G$, $G_G$) can expose component responsibility. Finding that end-to-end outcomes and surface prompt perturbations provide noisy attribution signals and mask high confirmation bias, we then pursue the structural remedies implied by those findings: generating intermediate formal specifications~\cite{li2025annotation,english2025verifiable}, decoupling verification via Property-Based Testing (PBT)~\cite{he2025pgs,jing2026pbtbench}, and inspecting intermediate execution traces in stateful multi-turn tool pipelines~\cite{patil2025bfcl} (Sections~\ref{sec:architecture}--\ref{sec:guardrails}).
+Inspired by statistical fault attribution in compound AI systems such as SETA~\cite{chowdhury2026seta}, we study this problem from two directions inside a unified experimental framework. We begin with an exploratory fault attribution and prompt-perturbation study on a linear three-agent Python pipeline (Section~\ref{sec:exploratory}) to test whether input-level perturbations and cross-evaluation modes ($G_M$, $R_G$, $G_G$) can expose component responsibility. Finding that end-to-end outcomes and surface prompt perturbations provide noisy attribution signals and mask high confirmation bias, we then pursue the structural remedies implied by those findings: generating intermediate formal specifications~\cite{li2025annotation,english2025verifiable}, decoupling verification via Property-Based Testing (PBT)~\cite{he2025pgs}, and inspecting intermediate execution traces in stateful multi-turn tool pipelines~\cite{patil2025bfcl} (Sections~\ref{sec:architecture}--\ref{sec:guardrails}).
 
 This paper makes the following contributions:
 \begin{enumerate}
@@ -57,7 +65,7 @@ To cross-check the Coding Agent and Test Generator without trusting self-tests b
     \item \textbf{$R_G$}: MBPP reference solution executed against generated tests (measures test soundness).
     \item \textbf{$G_G$}: Generated code executed against generated tests (measures internal agreement / confirmation bias).
 \end{itemize}
-Experiments used a fixed subset of 14 randomly selected MBPP tasks (IDs 1, 3, 4, 5, 6, 9, 10, 11, 12, 13, 14, 18, 19, 20) accessed via Kilo Gateway~\cite{kilo2026} (\texttt{dots-studio/dots-3-note-preview:free}) at temperatures $T \in \{0.0, 0.2, 0.8\}$.
+Experiments used a fixed subset of 14 randomly selected MBPP tasks (IDs 1, 3, 4, 5, 6, 9, 10, 11, 12, 13, 14, 18, 19, 20) accessed via Kilo Gateway (\texttt{dots-studio/dots-3-note-preview:free}) at temperatures $T \in \{0.0, 0.2, 0.8\}$.
 
 \begin{figure}[t]
     \centering
@@ -188,7 +196,7 @@ Beyond the 14-task MBPP perturbation study, we evaluate Extended AgentCoder 2.0 
 \subsection{Free-Tier API Infrastructure and Harness Fix}
 All experiments executed exclusively on free-tier OpenAI-compatible gateways:
 \begin{itemize}
-    \item \textbf{Kilo Gateway}: Ran \texttt{dots-studio/dots-3-note-preview:free} for the MBPP-14 baseline/perturbation study, and \texttt{liquid/lfm-2.5-2.6b:free} for MBPP-257, DS-1000, API-Bank, and an initial 800-task BFCL run. Auditing the 800-task BFCL run (396/800 reported) uncovered a BFCL harness defect where unsanitized colons (\texttt{:}) in model identifiers caused 384/404 failures via Python \texttt{SyntaxError} during mock \texttt{eval()}. We corrected identifier mapping and migrated BFCL evaluations to Google AI Studio.
+    \item \textbf{Kilo Gateway} (\url{https://kilo.ai/}): Ran \texttt{dots-studio/dots-3-note-preview:free} for the MBPP-14 baseline/perturbation study, and \texttt{liquid/lfm-2.5-2.6b:free} for MBPP-257, DS-1000, API-Bank, and an initial 800-task BFCL run. Auditing the 800-task BFCL run (396/800 reported) uncovered a BFCL harness defect where unsanitized colons (\texttt{:}) in model identifiers caused 384/404 failures via Python \texttt{SyntaxError} during mock \texttt{eval()}. We corrected identifier mapping and migrated BFCL evaluations to Google AI Studio.
     \item \textbf{Google AI Studio Free Tier}: Used \texttt{gemini-3.5-flash-lite} for BFCL trajectory generation, formal specs, property tests (v1--v3), and V1--V5.1 loop runs, and \texttt{gemini-3.1-flash-lite} for classification, repair, 5-arm runs, and ablations under 4.0--4.2\,s pacing (respecting 15\,RPM / 500\,RPD caps).
 \end{itemize}
 
@@ -366,11 +374,11 @@ Table~\ref{tab:v1_v5} summarizes the seven iterative loop upgrades evaluated on 
 \section{Related Work}
 Our work sits at the intersection of three active threads (Table~\ref{tab:related}): multi-agent failure attribution, trace-based behavioral testing, and specification-driven code synthesis.
 
-\textit{Automated Failure Attribution.} Zhang et al.~\cite{zhang2025whowhen} introduced \textit{Who\&When} (184 failure logs from 127 systems), showing that general LLM judges achieve 53.5\% agent-level accuracy but only 14.2\% decisive-step accuracy. Chowdhury and D'Souza~\cite{chowdhury2026seta} proposed \textit{SETA} for statistical fault attribution via perturbation propagation in compound neural pipelines. Ge et al.~\cite{ge2026famas} adapted spectrum-based fault localization in \textit{FAMAS} (57.61\% agent-level and 29.35\% action-level accuracy over $k=20$ replays). Learning-based attribution frameworks such as \textit{AgenTracer}~\cite{zhang2025agentracer} (counterfactual replay + fault injection, GRPO-trained Qwen3-8B) and \textit{AEGIS}~\cite{kong2026aegis} (9,533 error trajectories classified under the 14-mode MAST taxonomy~\cite{cemri2025mast}) improve attribution accuracy but depend on ground-truth counterfactuals, expensive repeated rollouts, or fixed failure taxonomies.
+\textit{Automated Failure Attribution.} Cemri et al.~\cite{cemri2025mast} categorized 14 multi-agent system failure modes in the \textit{MAST} taxonomy. Zhang et al.~\cite{zhang2025whowhen} introduced \textit{Who\&When} (184 failure logs from 127 systems), showing that general LLM judges achieve 53.5\% agent-level accuracy but only 14.2\% decisive-step accuracy. Chowdhury and D'Souza~\cite{chowdhury2026seta} proposed \textit{SETA} for statistical fault attribution via perturbation propagation in compound neural pipelines. Ge et al.~\cite{ge2026famas} adapted spectrum-based fault localization in \textit{FAMAS} (57.61\% agent-level and 29.35\% action-level accuracy over $k=20$ replays), though repeated trajectory replays remain computationally expensive.
 
 \textit{Behavioral \& Perturbation Testing.} Chen et al.~\cite{chen2026nlperturbator} cataloged 18 natural-language perturbation types in \textit{NLPerturbator}, showing Code LLM drops up to 21.2\%. Marimuthu~\cite{marimuthu2026morphagent} introduced \textit{MORPHAGENT}, applying goal-preservation, coordination-consistency, and tool-use integrity metamorphic relations over execution traces (82.0\% detection, 6.1\% false positives). Our exploratory study tests NLPerturbator-style fault injection inside a multi-agent Python loop, while our main framework embeds formal-spec property critics directly as runtime verification gates.
 
-\textit{Formal Specifications \& Property-Based Testing.} Multi-agent code generators like \textit{AgentCoder}~\cite{huang2023agentcoder} suffer confirmation bias from example tests. Recent methods mitigate this by extracting two-stage formal specifications from documents~\cite{li2025annotation}, lifting/grounding NL into verifiable temporal logic~\cite{english2025verifiable}, using structurally minimal PBT counterexamples for LLM refinement (\textit{PGS}~\cite{he2025pgs}), and benchmarking PBT generation (\textit{PBT-Bench}~\cite{jing2026pbtbench}). We extend this line from standalone code synthesis to stateful multi-turn tool trajectories on BFCL.
+\textit{Formal Specifications \& Property-Based Testing.} Multi-agent code generators like \textit{AgentCoder}~\cite{huang2023agentcoder} suffer confirmation bias from example tests. Recent methods mitigate this by extracting two-stage formal specifications from documents~\cite{li2025annotation}, lifting/grounding NL into verifiable temporal logic~\cite{english2025verifiable}, and using structurally minimal PBT counterexamples for LLM refinement (\textit{PGS}~\cite{he2025pgs}). We extend this line from standalone code synthesis to stateful multi-turn tool trajectories on BFCL.
 
 \begin{table}[t]
 \centering
@@ -386,8 +394,6 @@ Our work sits at the intersection of three active threads (Table~\ref{tab:relate
 SETA~\cite{chowdhury2026seta} & Statistical attribution in compound AI & Perturbation propagation + failure contribution & Targets CNN pipelines with pseudo-oracles \\
 Who\&When~\cite{zhang2025whowhen} & Identify failing agent \& decisive step & LLM-judge traces (All-at-Once / Step / Binary) & 14.2\% step accuracy; manual labeling cost \\
 FAMAS~\cite{ge2026famas} & Rank suspicious agents \& actions & Trajectory replay ($k{=}20$) + Kulczynski2 SBFL & High replay cost; relies on LLM trace abstraction \\
-AgenTracer~\cite{zhang2025agentracer} & Train dedicated 8B attribution model & Counterfactual replay + programmatic fault injection & Needs ground-truth solutions for annotation \\
-AEGIS~\cite{kong2026aegis} & Large-scale attribution dataset \& models & Context-aware prompt / response injection (MAST) & Bounded by 14 predefined error modes \\
 MORPHAGENT~\cite{marimuthu2026morphagent} & Detect MAS behavioral violations & Trace-based metamorphic relations & Detection focus; relies on hand-crafted relations \\
 \textbf{Ours} & Attribution + specification-guided repair & Prompt perturbations; 3-stage spec + PBT; monotonic guardrails & Bounded by base multi-turn step budgets \\
 \bottomrule
@@ -403,31 +409,22 @@ MORPHAGENT~\cite{marimuthu2026morphagent} & Detect MAS behavioral violations & T
 Combining our exploratory fault-attribution study with Extended AgentCoder 2.0 reveals a consistent picture across code synthesis and agentic tool use. End-to-end execution metrics and prompt-level perturbations alone cannot reliably localize component faults or prevent example-test confirmation bias ($G_G = 98.06\%$ vs.\ $G_M = 48.81\%$). Grounding verification in three-stage formal specifications and Hypothesis property tests yields substantial accuracy gains on MBPP (+13.2 to +21.4\,pp), DS-1000 (+9.3\,pp), and API-Bank Level~1 (+40.67\,pp). Transferring property critics to stateful BFCL trajectories exposes a subtler failure mode: static Turn-0 schemas and unmonitored mock states cause naive surgical repairs to regress passing episodes. Adding runtime tool schemas, deterministic structural guards, mock state diffs, and monotonic rollback gating eliminates regressions (0/5) and enables truncated-episode recovery. Future work will scale V5.1 to full 800-task BFCL evaluations and combine trace-level spectrum attribution with property-based verification across stronger reasoning models.
 
 \balance
-\begin{thebibliography}{99}
+\begin{thebibliography}{14}
 
 \bibitem{chowdhury2026seta}
 S. Chowdhury and M. D'Souza, ``SETA: Statistical fault attribution for compound AI systems,'' in \textit{Proc. IEEE/ACM 5th Int. Conf. AI Engineering: Software Engineering for AI (CAIN)}, 2026. [Online]. Available: \url{https://doi.org/10.1145/3793653.3793764}
 
 \bibitem{cemri2025mast}
-M. Cemri, M. Z. Pan, S. Yang, L. A. Agrawal, B. Chopra, R. Tiwari, K. Keutzer, A. Parameswaran, D. Klein, K. Ramchandran, M. Zaharia, J. E. Gonzalez, and I. Stoica, ``Why do multi-agent LLM systems fail?'' arXiv preprint arXiv:2503.13657, 2025. [Online]. Available: \url{https://arxiv.org/abs/2503.13657}
-
-\bibitem{kilo2026}
-Kilo Code, Inc., ``Kilo -- Open source AI coding agent in IDE, CLI and cloud,'' 2026. [Online]. Available: \url{https://kilo.ai/}
+M. Cemri \textit{et al.}, ``Why do multi-agent LLM systems fail?'' arXiv preprint arXiv:2503.13657, 2025. [Online]. Available: \url{https://arxiv.org/abs/2503.13657}
 
 \bibitem{chen2026nlperturbator}
 J. Chen, Z. Li, X. Hu, and X. Xia, ``NLPerturbator: Studying the robustness of code LLMs to natural language variations,'' \textit{ACM Trans. Softw. Eng. Methodol.}, vol.~35, no.~4, pp.~1--20, 2026. [Online]. Available: \url{https://doi.org/10.1145/3745764}
 
 \bibitem{zhang2025whowhen}
-S. Zhang, M. Yin, J. Zhang, J. Liu, Z. Han, J. Zhang, B. Li, C. Wang, H. Wang, Y. Chen, and Q. Wu, ``Which agent causes task failures and when? On automated failure attribution of LLM multi-agent systems,'' in \textit{Proc. Int. Conf. Machine Learning (ICML)}, 2025, arXiv:2505.00212. [Online]. Available: \url{https://arxiv.org/abs/2505.00212}
+S. Zhang \textit{et al.}, ``Which agent causes task failures and when? On automated failure attribution of LLM multi-agent systems,'' in \textit{Proc. Int. Conf. Machine Learning (ICML)}, 2025, arXiv:2505.00212. [Online]. Available: \url{https://arxiv.org/abs/2505.00212}
 
 \bibitem{ge2026famas}
 Y. Ge, L. Xie, Z. Li, Y. Pei, and T. Zhang, ``Who is introducing the failure? Automatically attributing failures of multi-agent systems via spectrum analysis,'' \textit{Proc. ACM Softw. Eng.}, vol.~3, FSE, 2026, arXiv:2509.13782. [Online]. Available: \url{https://doi.org/10.1145/3797113}
-
-\bibitem{zhang2025agentracer}
-G. Zhang, J. Wang, J. Chen, W. Zhou, K. Wang, and S. Yan, ``AgenTracer: Who is inducing failure in the LLM agentic systems?'' arXiv preprint arXiv:2509.03312, 2025. [Online]. Available: \url{https://arxiv.org/abs/2509.03312}
-
-\bibitem{kong2026aegis}
-F. Kong, R. Zhang, H. Yin, G. Zhang, X. Zhang, Z. Chen, Z. Zhang, X. Zhang, S.-C. Zhu, and X. Feng, ``AEGIS: Automated error generation and attribution for multi-agent systems,'' arXiv preprint arXiv:2509.14295, 2025. [Online]. Available: \url{https://arxiv.org/abs/2509.14295}
 
 \bibitem{marimuthu2026morphagent}
 G. Marimuthu, ``Metamorphic testing of multi-agent LLM systems: A trace-based behavioral oracle framework,'' in \textit{Proc. IEEE Int. Conf. Artificial Intelligence Testing (AITest)}, 2026, pp.~185--192. [Online]. Available: \url{https://ieeexplore.ieee.org/document/11662476/}
@@ -442,10 +439,7 @@ H. Li, Z. Dong, S. Wang, H. Zhang, L. Shen, X. Peng, and D. She, ``Extracting fo
 W. English, C. Walker, D. Simon, S. Jha, and R. Ewetz, ``Verifiable natural language to linear temporal logic translation: A benchmark dataset and evaluation suite,'' arXiv preprint arXiv:2507.00877, 2025. [Online]. Available: \url{https://arxiv.org/abs/2507.00877}
 
 \bibitem{he2025pgs}
-L. He, Z. Chen, X. Gao, Z. Zhang, and L. Sheng, ``Effective LLM code refinement via property-oriented and structurally minimal feedback,'' in \textit{Proc. Int. Conf. Machine Learning (ICML)}, arXiv:2506.18315, 2025. [Online]. Available: \url{https://arxiv.org/abs/2506.18315}
-
-\bibitem{jing2026pbtbench}
-L. Jing, X. Wang, L. Zhang, and S. S. Du, ``PBT-Bench: Benchmarking AI agents on property-based testing,'' arXiv preprint arXiv:2605.15229, 2026. [Online]. Available: \url{https://arxiv.org/abs/2605.15229}
+L. He, Z. Chen, Z. Zhang, X. Gao, and L. Sheng, ``Effective LLM code refinement via property-oriented and structurally minimal feedback,'' arXiv preprint arXiv:2506.18315, 2025. [Online]. Available: \url{https://arxiv.org/abs/2506.18315}
 
 \bibitem{austin2021mbpp}
 J. Austin \textit{et al.}, ``Program synthesis with large language models,'' arXiv preprint arXiv:2108.07732, 2021. [Online]. Available: \url{https://arxiv.org/abs/2108.07732}
